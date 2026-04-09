@@ -104,7 +104,23 @@ class OutputNode:
     type: Literal["output"] = "output"
 
 
-WorkflowNode = WebNode | ConditionalNode | SendEmailNode | OutputNode
+@dataclass
+class ForEachNodeData:
+    list_variable: str          # name of the outer list variable to iterate over, e.g. "invoiceNumbers"
+    item_variable: str          # variable injected into the bag each iteration, e.g. "currentInvoiceId"
+    nodes: list["WorkflowNode"]
+    edges: list["WorkflowEdge"]
+    aggregate_fields: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ForEachNode:
+    id: str
+    data: ForEachNodeData
+    type: Literal["forEach"] = "forEach"
+
+
+WorkflowNode = WebNode | ConditionalNode | SendEmailNode | OutputNode | ForEachNode
 
 
 # --- Edges ---
