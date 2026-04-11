@@ -145,6 +145,53 @@ class TestResolveTemplate:
     def test_resolves_numbers_to_string(self):
         assert resolve_template("count: {{n}}", {"n": 42}) == "count: 42"
 
+    def test_dot_access_into_dict(self):
+        variables = {"invoice": {"customerName": "Acme Corp", "amount": "12450.00"}}
+        assert resolve_template("Customer: {{invoice.customerName}}", variables) == "Customer: Acme Corp"
+        assert resolve_template("Amount: {{invoice.amount}}", variables) == "Amount: 12450.00"
+
+    def test_dot_access_missing_field_resolves_to_empty(self):
+        variables = {"invoice": {"customerName": "Acme Corp"}}
+        assert resolve_template("Email: {{invoice.contactEmail}}", variables) == "Email: "
+
+    def test_dot_access_on_non_dict_resolves_to_empty(self):
+        variables = {"name": "Acme Corp"}
+        assert resolve_template("{{name.field}}", variables) == ""
+
+    def test_dot_access_on_missing_variable_resolves_to_empty(self):
+        assert resolve_template("{{missing.field}}", {}) == ""
+
+    def test_index_dot_access_into_list_of_dicts(self):
+        variables = {
+            "results": [
+                {"customerName": "Acme", "notified": "yes"},
+                {"customerName": "Globex", "notified": "no"},
+            ]
+        }
+        assert resolve_template("{{results[0].customerName}}", variables) == "Acme"
+        assert resolve_template("{{results[1].notified}}", variables) == "no"
+
+    def test_index_dot_access_out_of_bounds_resolves_to_empty(self):
+        variables = {"results": [{"customerName": "Acme"}]}
+        assert resolve_template("{{results[5].customerName}}", variables) == ""
+
+    def test_index_access_without_field(self):
+        variables = {"items": ["alpha", "beta", "gamma"]}
+        assert resolve_template("{{items[1]}}", variables) == "beta"
+
+    def test_index_access_on_non_list_resolves_to_empty(self):
+        variables = {"name": "Acme"}
+        assert resolve_template("{{name[0]}}", variables) == ""
+
+    def test_mixed_template_with_all_access_styles(self):
+        variables = {
+            "host": "localhost",
+            "invoice": {"customerName": "Acme"},
+            "results": [{"status": "ok"}, {"status": "fail"}],
+        }
+        template = "{{host}} - {{invoice.customerName}} - {{results[1].status}}"
+        assert resolve_template(template, variables) == "localhost - Acme - fail"
+
 
 # --- determineNextNode tests ---
 
@@ -390,3 +437,68 @@ class TestExecuteOutputNode:
             )
         assert result.variables["report"] == "Name,Score\nAlice,95"
         assert result.next_node_id is None
+
+    @pytest.mark.asyncio
+    async def test_structured_source_builds_csv_from_list_of_dicts(self, caplog):
+        with caplog.at_level("INFO"):
+            result = await execute_output_node(
+                OutputNodeData(
+                    format="csv",
+                    columns=["Invoice Number", "Customer", "Amount"],
+                    output="csvOutput",
+                    source_variable="invoiceResults",
+                    field_mapping={
+                        "Invoice Number": "invoiceNumber",
+                        "Customer": "customerName",
+                        "Amount": "amount",
+                    },
+                ),
+                {
+                    "invoiceResults": [
+                        {"invoiceNumber": "INV-001", "customerName": "Acme Corp.", "amount": "12450.00"},
+                        {"invoiceNumber": "INV-002", "customerName": "Globex Inc.", "amount": "3200.00"},
+                        {"invoiceNumber": "INV-003", "customerName": "Initech LLC", "amount": "8750.00"},
+                    ],
+                },
+                [],
+                "n1",
+            )
+        expected_csv = (
+            "Invoice Number,Customer,Amount\n"
+            "INV-001,Acme Corp.,12450.00\n"
+            "INV-002,Globex Inc.,3200.00\n"
+            "INV-003,Initech LLC,8750.00"
+        )
+        assert result.variables["csvOutput"] == expected_csv
+        assert f"[OUTPUT] {expected_csv}" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_structured_source_skips_error_dicts(self, caplog):
+        with caplog.at_level("INFO"):
+            result = await execute_output_node(
+                OutputNodeData(
+                    format="csv",
+                    columns=["Invoice Number", "Customer"],
+                    output="csvOutput",
+                    source_variable="invoiceResults",
+                    field_mapping={
+                        "Invoice Number": "invoiceNumber",
+                        "Customer": "customerName",
+                    },
+                ),
+                {
+                    "invoiceResults": [
+                        {"invoiceNumber": "INV-001", "customerName": "Acme Corp."},
+                        {"error": "LLM timeout", "node": "check-critical", "item": "INV-002"},
+                        {"invoiceNumber": "INV-003", "customerName": "Initech LLC"},
+                    ],
+                },
+                [],
+                "n1",
+            )
+        expected_csv = (
+            "Invoice Number,Customer\n"
+            "INV-001,Acme Corp.\n"
+            "INV-003,Initech LLC"
+        )
+        assert result.variables["csvOutput"] == expected_csv

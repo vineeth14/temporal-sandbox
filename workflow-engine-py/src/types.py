@@ -1,44 +1,41 @@
-from dataclasses import dataclass, field
 from typing import Literal
 
-# Variable value types: str, int, list[str], list[int]
-VariableValue = str | int | list[str] | list[int]
+from pydantic import BaseModel, Field
+
+# Variable value types: str, int, list[str], list[int], dict[str, str], list[dict[str, str]]
+VariableValue = str | int | list[str] | list[int] | dict[str, str] | list[dict[str, str]]
 
 
 # --- Actions (within Web nodes) ---
 
-@dataclass
-class OpenAction:
+
+class OpenAction(BaseModel):
     id: str
     url: str  # supports {{variable}} templates
     type: Literal["Open"] = "Open"
 
 
-@dataclass
-class ClickAction:
+class ClickAction(BaseModel):
     id: str
     xpath: str
     type: Literal["Click"] = "Click"
 
 
-@dataclass
-class ScrapeAction:
+class ScrapeAction(BaseModel):
     id: str
     xpath: str
     variable: str  # variable name to store scraped value
     type: Literal["Scrape"] = "Scrape"
 
 
-@dataclass
-class ScrapeAllAction:
+class ScrapeAllAction(BaseModel):
     id: str
     xpath: str
     variable: str  # variable name to store scraped values as list[str]
     type: Literal["ScrapeAll"] = "ScrapeAll"
 
 
-@dataclass
-class InputAction:
+class InputAction(BaseModel):
     id: str
     xpath: str
     value: str  # supports {{variable}} templates
@@ -50,67 +47,82 @@ Action = OpenAction | ClickAction | ScrapeAction | ScrapeAllAction | InputAction
 
 # --- Nodes ---
 
-@dataclass
-class WebNodeData:
+
+class WebNodeData(BaseModel):
     actions: list[Action]
 
 
-@dataclass
-class WebNode:
+class WebNode(BaseModel):
     id: str
     data: WebNodeData
     type: Literal["web"] = "web"
 
 
-@dataclass
-class ConditionalNodeData:
+class ConditionalNodeData(BaseModel):
     prompt: str  # natural language instruction for LLM, supports {{variable}} templates
     output_variable: str | None = None  # variable name to store the decision
 
 
-@dataclass
-class ConditionalNode:
+class ConditionalNode(BaseModel):
     id: str
     data: ConditionalNodeData
     type: Literal["conditional"] = "conditional"
 
 
-@dataclass
-class SendEmailNodeData:
+class SendEmailNodeData(BaseModel):
     to: str  # supports {{variable}} templates
     subject: str  # supports {{variable}} templates
     body: str  # supports {{variable}} templates
 
 
-@dataclass
-class SendEmailNode:
+class SendEmailNode(BaseModel):
     id: str
     data: SendEmailNodeData
     type: Literal["sendEmail"] = "sendEmail"
 
 
-@dataclass
-class OutputNodeData:
+class OutputNodeData(BaseModel):
     format: str  # "csv"
     columns: list[str]  # CSV header column names
-    row_variables: list[str]  # variable names whose values populate each CSV row
     output: str  # variable name to store the CSV output in
+    # Parallel arrays mode (existing)
+    row_variables: list[str] | None = None  # variable names whose values populate each CSV row
+    # Structured source mode (ForEach results)
+    source_variable: str | None = None  # list-of-dicts variable to read rows from
+    field_mapping: dict[str, str] | None = None  # column name -> dict field name
 
 
-@dataclass
-class OutputNode:
+class OutputNode(BaseModel):
     id: str
     data: OutputNodeData
     type: Literal["output"] = "output"
 
 
-WorkflowNode = WebNode | ConditionalNode | SendEmailNode | OutputNode
+class ForEachNodeData(BaseModel):
+    iterator_variable: str          # array variable to iterate over
+    item_variable: str              # name for the current item's scalar value
+    index_variable: str             # name for the 1-based index variable
+    result_variable: str            # variable to store list[dict[str, str]] of collected results
+    collected_variables: list[str]  # variable names to collect from each iteration into result dicts
+    sub_nodes: list["WorkflowNode"]
+    sub_edges: list["WorkflowEdge"]
+    parallel: bool = False
+    on_error: Literal["fail", "continue"] = "fail"
+
+
+class ForEachNode(BaseModel):
+    id: str
+    data: ForEachNodeData
+    type: Literal["forEach"] = "forEach"
+
+
+WorkflowNode = WebNode | ConditionalNode | SendEmailNode | OutputNode | ForEachNode
 
 
 # --- Edges ---
 
-@dataclass
-class WorkflowEdge:
+
+class WorkflowEdge(BaseModel):
     id: str
     source: str
     target: str
@@ -119,27 +131,29 @@ class WorkflowEdge:
 
 # --- Workflow Definition ---
 
-@dataclass
-class WorkflowDefinition:
+
+class WorkflowDefinition(BaseModel):
     nodes: list[WorkflowNode]
     edges: list[WorkflowEdge]
-    variables: dict[str, str | list[str]] = field(default_factory=dict)
+    variables: dict[str, str | list[str]] = Field(default_factory=dict)
 
 
 # --- Workflow I/O ---
 
-@dataclass
-class WorkflowInput:
+
+class WorkflowInput(BaseModel):
     definition: WorkflowDefinition
-    inputs: dict[str, VariableValue] = field(default_factory=dict)
+    inputs: dict[str, VariableValue] = Field(default_factory=dict)
 
 
-@dataclass
-class NodeResult:
+class NodeResult(BaseModel):
     next_node_id: str | None  # None = workflow complete
     variables: dict[str, VariableValue]  # the full updated variable state
 
 
-@dataclass
-class WorkflowResult:
+class WorkflowResult(BaseModel):
     final_variables: dict[str, VariableValue]
+
+
+# Resolve forward references in ForEachNodeData (sub_nodes references WorkflowNode)
+ForEachNodeData.model_rebuild()

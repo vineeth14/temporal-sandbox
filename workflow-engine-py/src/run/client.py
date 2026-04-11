@@ -5,6 +5,7 @@ import sys
 import time
 
 from temporalio.client import Client
+from temporalio.contrib.pydantic import pydantic_data_converter
 
 from src.types import WorkflowInput
 from src.workflow import ExecuteWorkflow, HelloWorld
@@ -14,7 +15,7 @@ from src.workflow_definition import INVOICE_EXPORT_WORKFLOW
 async def main() -> None:
     args = sys.argv[1:]
 
-    client = await Client.connect("localhost:7233")
+    client = await Client.connect("localhost:7233", data_converter=pydantic_data_converter)
 
     # Quick test to verify Temporal is working
     if "--hello" in args:

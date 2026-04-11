@@ -123,28 +123,46 @@ async def execute_output_node(
     node_id: str,
 ) -> NodeResult:
     """
-    Execute an Output node -- resolves the template, builds CSV, stores it in a variable.
-    If any referenced variable is an array, produces one CSV row per array element.
-    Scalar variables only appear on the first row.
+    Execute an Output node -- builds CSV and stores it in a variable.
+
+    Two modes:
+    - Structured source: source_variable points to a list[dict], field_mapping maps columns to dict keys.
+    - Parallel arrays: row_variables names arrays that are zipped by index into rows.
     """
     header = ",".join(data.columns)
 
-    # Find the max length among all arrays
-    max_len = max(
-        len(variables[name]) if isinstance(variables.get(name), list) else 1
-        for name in data.row_variables
-    )
+    if data.source_variable is not None and data.field_mapping is not None:
+        # Structured source mode: each dict in the list becomes a CSV row.
+        # Dicts with an "error" key are failed ForEach iterations — skip them.
+        source = variables.get(data.source_variable)
+        if not isinstance(source, list):
+            source = []
 
-    rows: list[str] = []
-    for i in range(max_len):
-        row_values: list[str] = []
-        for name in data.row_variables:
-            val = variables.get(name)
-            if isinstance(val, list):
-                row_values.append(str(val[i]) if i < len(val) else "")
-            else:
-                row_values.append(str(val or "") if i == 0 else "")
-        rows.append(",".join(row_values))
+        rows: list[str] = []
+        for record in source:
+            if not isinstance(record, dict) or "error" in record:
+                continue
+            row_values = [str(record.get(data.field_mapping.get(col, ""), "")) for col in data.columns]
+            rows.append(",".join(row_values))
+    else:
+        # Parallel arrays mode (existing behavior): zip arrays by index position.
+        row_vars = data.row_variables or []
+        max_len = max(
+            (len(variables[name]) if isinstance(variables.get(name), list) else 1
+             for name in row_vars),
+            default=0,
+        )
+
+        rows = []
+        for i in range(max_len):
+            row_values = []
+            for name in row_vars:
+                val = variables.get(name)
+                if isinstance(val, list):
+                    row_values.append(str(val[i]) if i < len(val) else "")
+                else:
+                    row_values.append(str(val or "") if i == 0 else "")
+            rows.append(",".join(row_values))
 
     csv_output = header + "\n" + "\n".join(rows)
     activity.logger.info(f"[OUTPUT] {csv_output}")
@@ -161,16 +179,49 @@ async def execute_output_node(
 
 
 def resolve_template(template: str, variables: dict[str, VariableValue]) -> str:
-    def replacer(match: re.Match) -> str:
-        name = match.group(1)
-        val = variables.get(name)
-        if val is None:
-            return ""
-        if isinstance(val, list):
-            return ",".join(str(v) for v in val)
-        return str(val)
+    # Matches: {{var}}, {{var.field}}, {{var[0]}}, {{var[0].field}}
+    pattern = r"\{\{(\w+(?:\[\d+\])?(?:\.\w+)?)\}\}"
 
-    return re.sub(r"\{\{(\w+)\}\}", replacer, template)
+    def replacer(match: re.Match) -> str:
+        expr = match.group(1)
+
+        # {{var[index].field}} or {{var[index]}}
+        index_match = re.match(r"^(\w+)\[(\d+)\](?:\.(\w+))?$", expr)
+        if index_match:
+            var_name = index_match.group(1)
+            index = int(index_match.group(2))
+            field = index_match.group(3)
+            val = variables.get(var_name)
+            if not isinstance(val, list) or index >= len(val):
+                return ""
+            element = val[index]
+            if field and isinstance(element, dict):
+                return str(element.get(field, ""))
+            return _stringify(element)
+
+        # {{var.field}}
+        dot_match = re.match(r"^(\w+)\.(\w+)$", expr)
+        if dot_match:
+            var_name = dot_match.group(1)
+            field = dot_match.group(2)
+            val = variables.get(var_name)
+            if isinstance(val, dict):
+                return str(val.get(field, ""))
+            return ""
+
+        # {{var}} — simple variable (existing behavior)
+        val = variables.get(expr)
+        return _stringify(val)
+
+    return re.sub(pattern, replacer, template)
+
+
+def _stringify(val: VariableValue | None) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, list):
+        return ",".join(str(v) for v in val)
+    return str(val)
 
 
 def determine_next_node(

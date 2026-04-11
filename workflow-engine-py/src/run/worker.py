@@ -2,6 +2,7 @@ import asyncio
 import os
 
 from temporalio.client import Client
+from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.worker import Worker
 
 from src.activities import (
@@ -16,7 +17,7 @@ from src.workflow import ExecuteWorkflow, HelloWorld
 
 async def run() -> None:
     address = os.environ.get("TEMPORAL_ADDRESS", "localhost:7233")
-    client = await Client.connect(address)
+    client = await Client.connect(address, data_converter=pydantic_data_converter)
 
     worker = Worker(
         client,
