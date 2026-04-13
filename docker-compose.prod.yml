@@ -1,0 +1,78 @@
+services:
+  postgresql:
+    container_name: sola-temporal-postgresql
+    image: postgres:13
+    environment:
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_USER: temporal
+    networks:
+      - temporal-network
+    expose:
+      - 5432
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  temporal:
+    container_name: sola-temporal
+    image: temporalio/auto-setup:1.23.0
+    depends_on:
+      - postgresql
+    environment:
+      - DB=postgresql
+      - DB_PORT=5432
+      - POSTGRES_USER=temporal
+      - POSTGRES_PWD=temporal
+      - POSTGRES_SEEDS=postgresql
+      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/development-sql.yaml
+      - ENABLE_ES=false
+    networks:
+      - temporal-network
+    ports:
+      - 7233:7233
+    volumes:
+      - ./dynamicconfig:/etc/temporal/config/dynamicconfig
+    restart: unless-stopped
+
+  temporal-ui:
+    container_name: sola-temporal-ui
+    image: temporalio/ui:2.22.3
+    depends_on:
+      - temporal
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TEMPORAL_CORS_ORIGINS=http://localhost:3000
+    networks:
+      - temporal-network
+    ports:
+      - 8080:8080
+    restart: unless-stopped
+
+  invoicehub:
+    container_name: sola-invoicehub
+    build: ./invoicehub
+    networks:
+      - temporal-network
+    ports:
+      - 3000:3000
+    restart: unless-stopped
+
+  worker:
+    container_name: sola-worker
+    build: ./workflow-engine-py
+    depends_on:
+      - temporal
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - INVOICEHUB_BASE_URL=http://invoicehub:3000
+    networks:
+      - temporal-network
+    restart: unless-stopped
+
+networks:
+  temporal-network:
+    driver: bridge
+    name: sola-temporal-network
+
+volumes:
+  postgres-data:

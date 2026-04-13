@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import re
 import sys
 import time
@@ -14,7 +15,8 @@ from src.workflow_definition import INVOICE_EXPORT_WORKFLOW
 async def main() -> None:
     args = sys.argv[1:]
 
-    client = await Client.connect("localhost:7233")
+    address = os.environ.get("TEMPORAL_ADDRESS", "localhost:7233")
+    client = await Client.connect(address)
 
     # Quick test to verify Temporal is working
     if "--hello" in args:
